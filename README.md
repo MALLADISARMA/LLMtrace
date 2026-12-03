@@ -127,6 +127,7 @@ src/
   types/                   Dashboard TypeScript types
 
 tests/                     Backend and playground tests
+scripts/start-local.ps1    One-command Windows local startup
 docker-compose.yml         Local PostgreSQL service
 requirements.txt           Python dependencies
 package.json               Frontend dependencies and scripts
@@ -136,6 +137,22 @@ package.json               Frontend dependencies and scripts
 ## Local setup (Windows PowerShell)
 
 Run commands from the repository root (`E:\LLM trace`). The backend reads `.env` relative to the current working directory.
+
+### One-command local startup
+
+For regular local testing, run this single command from the repository root:
+
+```powershell
+powershell.exe -ExecutionPolicy Bypass -File .\scripts\start-local.ps1
+```
+
+The script creates `.env` from `.env.example` if needed, installs Python and JavaScript dependencies when their environments are missing, starts PostgreSQL, waits for it to become healthy, applies migrations, and opens separate terminals for the API, dashboard, and Gemini playground. It waits for the services to respond and opens the dashboard and playground in your browser.
+
+If `.env` is created for you, review its development database password. Add `GEMINI_API_KEY` to `.env` to make real Gemini requests; the script never sends a prompt automatically. If ports `8000`, `8001`, or `5173` are occupied, it reports the port and process rather than stopping anything. Press **Ctrl+C** in each service terminal to stop the services; PostgreSQL remains running.
+
+### Manual setup
+
+Use the steps below when setting up the project for the first time, or when you want to run individual services yourself.
 
 ### 1. Configure environment variables
 
