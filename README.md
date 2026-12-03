@@ -1,184 +1,172 @@
 # LLMTrace
 
-LLMTrace is a local-development foundation for observing LLM applications. It stores application telemetry in PostgreSQL, exposes it through a versioned FastAPI service, and presents selected records and aggregates in a React dashboard.
+LLMTrace is a local-development prototype for recording and inspecting telemetry from LLM-backed applications. It provides a FastAPI service, a PostgreSQL data store, and a React dashboard. A separate Gemini playground demonstrates how a real model request can be recorded and viewed.
 
-The project also includes a small Gemini playground for making real model calls during local testing. It is a test harness—not an automatic tracing SDK or a production-ready monitoring service.
+> **Project status:** Core telemetry ingestion and dashboard views work locally. This is not a production-ready monitoring service: there is no authentication, automatic instrumentation, or production deployment configuration.
 
-## What the application does
+## What it does
 
-An application can register with LLMTrace and send records such as traces, spans, logs, events, metrics, test runs, and incidents. The backend validates and persists those records. The dashboard reads supported records and database-derived metrics through the API.
+- Stores applications, traces, spans, logs, events, metrics, test runs, incidents, and diagnosis records.
+- Exposes telemetry and summary data through a versioned REST API.
+- Displays supported API-backed data in the dashboard.
+- Includes a small local Gemini playground and a terminal script for testing a real model call.
+- Keeps raw prompts and generated responses out of the LLMTrace database when using the included Gemini examples.
 
-For the local Gemini playground, the flow is:
+LLMTrace does **not** automatically instrument an application. A producer must send telemetry to the API, or use one of the included Gemini examples.
 
-```text
-Browser prompt
-    │
-    ▼
-Local Gemini playground (FastAPI, port 8001)
-    ├── sends prompt to Google Gemini using GEMINI_API_KEY
-    ├── receives model response and provider token usage
-    └── sends trace and span metadata to LLMTrace API
-              │
-              ▼
-       LLMTrace API (FastAPI, port 8000)
-              │ SQLAlchemy / Psycopg
-              ▼
-       PostgreSQL 17 (Docker, port 5433)
-              │
-              ▼
-       React dashboard (Vite, usually port 5173)
+## Architecture
+
+```mermaid
+flowchart LR
+    Browser["Browser"]
+    Dashboard["React + TypeScript dashboard<br/>Vite :5173"]
+    Playground["Gemini playground<br/>FastAPI :8001"]
+    Gemini["Google Gemini API"]
+    API["LLMTrace REST API<br/>FastAPI :8000"]
+    Routers["API routers + Pydantic schemas"]
+    ORM["SQLAlchemy ORM + Psycopg"]
+    DB[("PostgreSQL 17<br/>Docker :5433")]
+
+    Browser --> Dashboard
+    Dashboard -->|"Read dashboard data"| API
+    Browser -->|"Prompt / response"| Playground
+    Playground -->|"Generate content"| Gemini
+    Playground -->|"Create application, trace and spans"| API
+    API --> Routers --> ORM --> DB
 ```
 
-The Gemini playground returns the model response to the browser. It saves the trace, spans, timings, token counts, and character counts in LLMTrace—but not the prompt text, response text, or Gemini key.
+### Request and trace flow
 
-## Current architecture
+1. The dashboard requests applications, traces, logs, metrics, test runs, or incidents from the LLMTrace API.
+2. FastAPI validates incoming and outgoing data with Pydantic schemas.
+3. API routers use SQLAlchemy sessions to read and write records in PostgreSQL.
+4. For a Gemini test, the local playground sends the prompt to Gemini using the server-side `GEMINI_API_KEY`.
+5. The playground records a trace and spans through the LLMTrace API, then returns the model response and usage information to the browser.
+6. Open **Traces** in the dashboard to inspect the recorded run and its spans.
 
-### Backend and database
+The Gemini playground records timings, token counts, character counts, status, model, and trace/span metadata. It does not store the prompt or response text in PostgreSQL. The prompt is still sent to Google Gemini to generate the response.
 
-- **FastAPI** provides the health check and REST API under `/api/v1`.
-- **Pydantic** validates request and response data. **Pydantic Settings** reads configuration from environment variables and the local `.env` file.
-- **SQLAlchemy 2.x** defines ORM models and database access. **Psycopg 3** connects to PostgreSQL.
-- **Alembic** applies schema migrations. Production-style schema changes should be made through migrations, not `create_all()` at application startup.
-- **PostgreSQL 17** stores UUID-keyed records, timezone-aware timestamps, JSONB fields, constraints, and indexes.
-- **Docker Compose** runs PostgreSQL with a persistent named volume, health check, and restart policy. The default host port is `5433`, avoiding a conflict with a local PostgreSQL on `5432`.
-
-### Main data relationships
+### Data model
 
 ```text
 Application
- ├── Traces
- │    └── Spans (parent/child span relationships)
- ├── Logs ───────── optional Trace
- ├── Events
- ├── Metrics
- ├── Test Runs
- └── Incidents ──── optional Trace
-      └── Diagnoses
+├── Trace
+│   └── Span (spans can have parent/child relationships)
+├── Log (may reference a Trace)
+├── Event
+├── Metric
+├── TestRun
+└── Incident (may reference a Trace)
+    └── Diagnosis
 ```
 
-A trace has an internal UUID used by the API and a separate unique `trace_id` value supplied by the telemetry producer. Span endpoints use the trace’s internal UUID.
+Each trace has an internal UUID (`id`) used by API relationships and a separate producer-supplied `trace_id`. Span records refer to the trace's internal UUID.
 
-### Frontend
+Application request statistics are computed from its traces:
 
-- **React and TypeScript** provide the dashboard and client-side routes.
-- **Vite** runs the development server and builds the frontend.
-- **Axios** is centralized in `src/services/dashboardService.ts` for API calls.
-- **Recharts** renders dashboard charts; **Tailwind CSS** and the existing CSS implement styling.
+- **Requests:** number of traces.
+- **Average latency:** average of recorded trace durations; traces without a duration are excluded from the average.
+- **Error rate:** percentage of traces whose status is `error`.
 
-The browser normally calls `http://127.0.0.1:8000/api/v1`. Override this with `VITE_API_BASE_URL` when needed.
+## Technology
 
-### Gemini playground
-
-`examples/gemini_playground` is a separate, local-only FastAPI app that serves a small HTML/CSS/JavaScript page. It accepts a prompt in the browser, calls Google’s Gemini `generateContent` API on the server, and submits the resulting trace and spans to the main LLMTrace API.
-
-The API key is read from `.env` by the server; it is never sent to the browser. The playground binds to `127.0.0.1` in the documented command and limits prompts to 4,000 characters. Use non-sensitive test prompts.
+| Area | Technologies |
+|---|---|
+| Dashboard | React 19, TypeScript, Vite, React Router, Axios, Recharts, Tailwind CSS, Lucide |
+| API | Python, FastAPI, Pydantic, Pydantic Settings, Uvicorn |
+| Persistence | SQLAlchemy 2, Psycopg 3, PostgreSQL 17, JSONB |
+| Schema management | Alembic |
+| Local infrastructure | Docker Compose |
+| Gemini example | FastAPI, HTTPX, Google Gemini REST API, HTML/CSS/JavaScript |
+| Tests | Pytest, FastAPI TestClient |
 
 ## Dashboard status
 
-| Area | Current status |
+| Page | Status |
 |---|---|
-| Overview | Uses PostgreSQL-backed metric summaries, request trends, applications, and recent traces. |
-| Applications | Lists applications from the API; application details include associated traces. Some per-application performance fields are not yet aggregated. |
-| Traces | Lists API traces and opens trace details with recorded spans, timing, and token counts. |
+| Overview | Reads live summary metrics, request trends, applications, and recent traces. |
+| Applications | Lists applications with request count, average latency, and error rate; details show recent traces. |
+| Traces | Lists traces and shows trace details and spans. |
 | Logs | Reads log records from the API. |
-| Metrics | Shows API summary aggregates and request trends. |
-| Test Runs | Lists API test-run records. The evaluation engine and detailed scoring are not implemented. |
-| Incidents | Lists API incident records. |
-| Pipelines | **Still mock UI.** The Gemini test’s real pipeline is represented by trace spans; inspect it under **Traces**. |
-| AI Diagnosis | **Still mock UI.** Diagnosis records have API/database foundations, but AI-powered diagnosis is not implemented. |
-| Settings | Local presentation preferences only; it is not backed by a workspace settings API. |
+| Metrics | Reads metric summary and trend data from the API. |
+| Test Runs | Lists recorded test-run data. There is no evaluation or scoring engine yet. |
+| Incidents | Lists recorded incident data. |
+| Pipelines | Mock/demo UI; it is not connected to live pipeline records. |
+| AI Diagnosis | Mock/demo UI; the API can store diagnosis records but does not generate AI diagnoses. |
+| Settings | Local presentation preferences; there is no settings API. |
 
-Pipelines, AI diagnosis, security detection, and evaluation should not be treated as operational product features yet.
-
-## Technology stack
-
-| Layer | Technologies |
-|---|---|
-| Backend | Python 3.12+, FastAPI, Pydantic, Pydantic Settings, SQLAlchemy 2.x, Psycopg 3, Alembic, Uvicorn, HTTPX |
-| Database | PostgreSQL 17, UUID, JSONB |
-| Local infrastructure | Docker Desktop, Docker Compose, persistent PostgreSQL volume |
-| Dashboard | React, TypeScript, Vite, Axios, React Router, Recharts, Tailwind CSS, Lucide icons |
-| Gemini test app | FastAPI, HTTPX, static HTML/CSS/JavaScript, Google Gemini REST API |
-| Tests | Pytest, FastAPI TestClient |
+The included Gemini pipeline is represented by trace spans. Find its run on the **Traces** page, not the mock **Pipelines** page.
 
 ## Repository layout
 
 ```text
 backend/
-  main.py                 Main FastAPI application and health check
-  config.py               Environment-based settings
-  database.py             SQLAlchemy engine, session, and base class
-  models.py               PostgreSQL ORM models and relationships
-  schemas.py              Pydantic API schemas
-  crud.py                 Shared database helpers and pagination
-  routers/                Versioned REST API endpoints
-  seed.py                 Explicit development seed command
-  gemini_pipeline.py      Terminal-based real Gemini telemetry test
+  main.py                  Main FastAPI application and health check
+  config.py                Environment and .env settings
+  database.py              SQLAlchemy engine, session factory, and base class
+  models.py                Database models and relationships
+  schemas.py               Pydantic request and response schemas
+  crud.py                  Shared database helpers and pagination
+  routers/                 Versioned API endpoints
+  seed.py                  Optional development sample data
+  gemini_pipeline.py       Terminal Gemini test and telemetry recording
 
 examples/
-  gemini_playground/      Local browser-based Gemini test app
+  gemini_playground/
+    app.py                 Local playground API and static page route
+    index.html             Playground UI
 
 alembic/
-  env.py                  Migration configuration
-  versions/               Database migration revisions
+  versions/                Database schema revisions
 
 src/
-  pages/                  Dashboard routes and page components
-  services/               Centralized API client and response mapping
-  types/                  Frontend TypeScript data types
-  data/mock.ts            Mock data retained for unfinished pages
+  components/              Shared dashboard layout/components
+  pages/                   Dashboard routes and page components
+  services/                API client and backend-to-UI mapping
+  data/mock.ts             Demo data for unfinished pages
+  types/                   Dashboard TypeScript types
 
-tests/                    Backend and playground tests
-docker-compose.yml        PostgreSQL development service
-requirements.txt          Python dependencies
-package.json              Frontend dependencies and scripts
+tests/                     Backend and playground tests
+docker-compose.yml         Local PostgreSQL service
+requirements.txt           Python dependencies
+package.json               Frontend dependencies and scripts
+.env.example               Local environment variable template
 ```
 
-## REST API overview
+## Local setup (Windows PowerShell)
 
-OpenAPI documentation is available at `http://127.0.0.1:8000/docs` while the API is running.
+Run commands from the repository root (`E:\LLM trace`). The backend reads `.env` relative to the current working directory.
 
-| Resource | Endpoints |
-|---|---|
-| Health | `GET /health` |
-| Applications | `POST`, `GET /api/v1/applications`; `GET`, `PATCH`, `DELETE /api/v1/applications/{application_id}` |
-| Traces | `POST`, `GET /api/v1/traces`; `GET /api/v1/traces/{trace_id}`; `GET /api/v1/applications/{application_id}/traces` |
-| Spans | `POST`, `GET /api/v1/traces/{trace_id}/spans` |
-| Events | `POST`, `GET /api/v1/events` |
-| Logs | `POST`, `GET /api/v1/logs` |
-| Metrics | `POST`, `GET /api/v1/metrics`; `GET /api/v1/metrics/summary` |
-| Test runs | `POST`, `GET /api/v1/test-runs`; `GET /api/v1/test-runs/{test_run_id}` |
-| Incidents | `POST`, `GET /api/v1/incidents`; `GET`, `PATCH /api/v1/incidents/{incident_id}` |
-| Diagnoses | `POST`, `GET /api/v1/diagnoses`; `GET /api/v1/diagnoses/{diagnosis_id}`; `GET /api/v1/incidents/{incident_id}/diagnoses` |
+### 1. Configure environment variables
 
-List endpoints support pagination; relevant resources also support filtering. Metrics summary values are aggregated from stored applications and traces. Estimated cost is supplied with trace data; automatic provider-price calculation is not implemented.
-
-## Local development on Windows
-
-Run commands from the repository root (`E:\LLM trace`) so Python settings can load `.env`.
-
-### 1. Configure environment
-
-Copy the example file and edit the local copy:
+Create a local `.env` file from the template:
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Set a local PostgreSQL password in `.env`. Keep `.env` private; it is ignored by Git. The `DATABASE_URL` credentials and port must match `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_HOST_PORT`.
+Edit `.env` and set a development database password. Keep the following values consistent:
+
+- `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` configure the Docker database.
+- `DATABASE_URL` must use the same database name, user, password, and host port.
+- `POSTGRES_HOST_PORT` defaults to `5433`, so it can coexist with a local PostgreSQL using `5432`.
+- `CORS_ORIGINS` should include the dashboard's local origin if you change its port.
+- `GEMINI_API_KEY` is only needed for Gemini tests.
+
+Do not commit `.env` or put provider secrets in frontend variables such as `VITE_*`.
 
 ### 2. Start PostgreSQL
 
-Ensure Docker Desktop is running, then:
+Start Docker Desktop, then run:
 
 ```powershell
 docker compose up -d postgres
 docker compose ps
 ```
 
-Wait for the container health status to become `healthy`. PostgreSQL data is retained in the named Docker volume across container restarts. Do not remove the volume to stop the service.
+Wait until the `postgres` service reports `healthy`.
 
-### 3. Create Python environment and migrate
+### 3. Install Python dependencies and apply migrations
 
 ```powershell
 py -3.12 -m venv .venv
@@ -186,83 +174,144 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\alembic.exe upgrade head
 ```
 
-If `.venv` already exists, you can skip its creation. Run migrations after pulling schema changes.
+Skip virtual-environment creation if `.venv` already exists. Run the migration command after pulling schema changes.
 
 ### 4. Start the API
 
-In its own PowerShell window:
+Open a PowerShell window at the repository root:
 
 ```powershell
-cd "E:\LLM trace"
 .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-Check `http://127.0.0.1:8000/health`. If port `8000` is already occupied by the LLMTrace API, do not start a duplicate server.
+Check the database-backed health endpoint at `http://127.0.0.1:8000/health`. Interactive API documentation is at `http://127.0.0.1:8000/docs`.
 
 ### 5. Start the dashboard
 
 In another PowerShell window:
 
 ```powershell
-cd "E:\LLM trace"
 npm install
 npm run dev
 ```
 
-Open the local URL Vite prints (usually `http://localhost:5173`).
+Open the Vite URL printed in the terminal, usually `http://localhost:5173`.
 
-### 6. Start the optional Gemini playground
+### 6. Optional: try a real Gemini request
 
-Add your Gemini API key to the local `.env` file:
+Add your key to `.env`:
 
 ```dotenv
 GEMINI_API_KEY=your-key
 GEMINI_MODEL=gemini-2.5-flash
 ```
 
-Do not commit or share the key. Start the playground in another PowerShell window:
+Start the browser playground in another terminal:
 
 ```powershell
-cd "E:\LLM trace"
 .\.venv\Scripts\python.exe -m uvicorn examples.gemini_playground.app:app --host 127.0.0.1 --port 8001 --reload
 ```
 
-Open `http://127.0.0.1:8001`, enter a non-sensitive prompt, and submit it. The page displays the Gemini reply and provider-reported token counts. Click **Open this trace in LLMTrace dashboard** to inspect the saved trace and spans under **Traces**. Gemini API usage may incur provider charges.
+Open `http://127.0.0.1:8001`, enter a non-sensitive prompt, and submit it. The page shows the response and provider-reported token counts. Use **Open this trace in LLMTrace dashboard** to inspect the trace, or go to **Traces** at `http://localhost:5173/traces`.
 
-The terminal test is also available:
+The terminal alternative prompts for input and records a run:
 
 ```powershell
 .\.venv\Scripts\python.exe -m backend.gemini_pipeline
 ```
 
-It asks for a prompt, makes one Gemini call, and records the run. Like the browser playground, it does not store raw prompt/response text.
+Gemini requests may incur provider charges. Use test prompts that do not contain sensitive data.
 
-## Development seed data
+### Optional: add development sample data
 
-Seed records are generated only when explicitly requested; the API does not seed data at startup:
+With the database running and migrated, seed sample records explicitly:
 
 ```powershell
 .\.venv\Scripts\python.exe -m backend.seed
 ```
 
-The command skips if sample application data is already present. Seeded rows are marked with `metadata.sample=true` where supported. Metrics aggregate stored trace records, so sample data contributes to dashboard totals.
+The API does not seed data at startup. The seed command skips if sample application data is already present; seeded data is marked with `metadata.sample=true` where supported.
 
-## Tests and verification
+## API reference
+
+The interactive OpenAPI page is available at `http://127.0.0.1:8000/docs` while the API is running. API resources are under `/api/v1`.
+
+| Resource | Main endpoints |
+|---|---|
+| Health | `GET /health` |
+| Applications | `GET`, `POST /api/v1/applications`; `GET`, `PATCH`, `DELETE /api/v1/applications/{application_id}` |
+| Traces | `GET`, `POST /api/v1/traces`; `GET /api/v1/traces/{trace_id}`; `GET /api/v1/applications/{application_id}/traces` |
+| Spans | `GET`, `POST /api/v1/traces/{trace_id}/spans` |
+| Logs | `GET`, `POST /api/v1/logs` |
+| Events | `GET`, `POST /api/v1/events` |
+| Metrics | `GET`, `POST /api/v1/metrics`; `GET /api/v1/metrics/summary` |
+| Test runs | `GET`, `POST /api/v1/test-runs`; `GET /api/v1/test-runs/{test_run_id}` |
+| Incidents | `GET`, `POST /api/v1/incidents`; `GET`, `PATCH /api/v1/incidents/{incident_id}` |
+| Diagnoses | `GET`, `POST /api/v1/diagnoses`; `GET /api/v1/diagnoses/{diagnosis_id}`; `GET /api/v1/incidents/{incident_id}/diagnoses` |
+
+List endpoints return paginated results. Some resources support filters; the Swagger UI documents the accepted query parameters and request schemas.
+
+## Tests and build
+
+Run backend tests:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
+```
+
+Build and type-check the frontend:
+
+```powershell
 npm run build
 ```
 
-The current pytest suite uses the database configured by `DATABASE_URL`; it is not yet isolated into a dedicated test database. It covers API health, application validation/CRUD, and basic playground page/input validation. Do not point it at a production database. Broader PostgreSQL integration coverage is still needed.
+The backend tests use the database configured by `DATABASE_URL`. Run them against a local development/test database, never a production database. Tests create temporary records and clean up where applicable.
 
-## Security and current limitations
+## Configuration reference
 
-- The API and playground commands bind to `127.0.0.1` for local testing. Do not expose them publicly as-is.
-- Authentication and authorization are not implemented. This is not a production-ready deployment.
-- The Gemini key remains server-side in `.env`; never put it in frontend code or `VITE_*` variables.
-- The playground accepts prompt text but does not persist prompt or response contents. Trace and span metadata, timing, character counts, and provider token counts are persisted.
-- The project does not yet include a tracing SDK, automatic instrumentation, OpenTelemetry ingestion, a CLI, Redis, Prometheus, or Kubernetes support.
-- AI diagnosis, automated security analysis, and the evaluation engine are future work. Their UI must not be interpreted as working AI capabilities.
-#   L L M t r a c e  
- 
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | SQLAlchemy PostgreSQL connection string used by the API, migrations, and tests. |
+| `POSTGRES_DB` | Database name used by Docker Compose. |
+| `POSTGRES_USER` | Database user used by Docker Compose. |
+| `POSTGRES_PASSWORD` | Development database password used by Docker Compose. |
+| `POSTGRES_HOST_PORT` | Host port mapped to PostgreSQL's container port; defaults to `5433`. |
+| `CORS_ORIGINS` | JSON array of allowed browser origins for the API. |
+| `GEMINI_API_KEY` | Server-side key used only by the Gemini examples. |
+| `GEMINI_MODEL` | Gemini model name; defaults to `gemini-2.5-flash`. |
+| `VITE_API_BASE_URL` | Optional dashboard API URL; defaults to `http://127.0.0.1:8000/api/v1`. |
+
+## Troubleshooting
+
+### Uvicorn reports `WinError 10013` on port 8000
+
+The port may already be held by another API process. Check the listener:
+
+```powershell
+Get-NetTCPConnection -State Listen -LocalPort 8000 -ErrorAction SilentlyContinue |
+  Select-Object LocalAddress, LocalPort, OwningProcess
+```
+
+Inspect the reported PID before stopping anything:
+
+```powershell
+Get-Process -Id <PID>
+```
+
+Stop it only if it is the old LLMTrace Uvicorn process. Then restart the API command above. If no process is listening, Windows may be reserving the port; try another available port and update `VITE_API_BASE_URL` and `CORS_ORIGINS` to match.
+
+### Dashboard cannot reach the API
+
+- Confirm the API is running and `http://127.0.0.1:8000/health` responds.
+- Confirm `.env` has the correct `DATABASE_URL` and that the PostgreSQL container is healthy.
+- Restart the API after changing `.env` or backend code.
+- If you changed the API port, configure the dashboard's `VITE_API_BASE_URL` and backend `CORS_ORIGINS`, then restart both development servers.
+
+## Security and scope
+
+- The API and playground examples bind to loopback addresses for local use. Do not expose them publicly as-is.
+- Authentication and authorization are not implemented.
+- Keep `.env` private. The Gemini key is read by the server and must never be embedded in the dashboard.
+- Prompts are sent to Google Gemini when using the playground. LLMTrace persists telemetry metadata and counts, not prompt or response text.
+- There is no automatic tracing SDK, OpenTelemetry ingestion, provider cost calculator, evaluation engine, AI diagnosis engine, or automated security analysis yet.
+- PostgreSQL is the source of truth for API-backed dashboard data; some unfinished pages still display mock data.
