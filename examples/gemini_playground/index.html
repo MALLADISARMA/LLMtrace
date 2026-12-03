@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LLMTrace Gemini Playground</title>
+    <style>
+      :root{font-family:Inter,Segoe UI,Arial,sans-serif;color:#dce3ed;background:#090d14;font-synthesis:none;text-rendering:optimizeLegibility}
+      *{box-sizing:border-box}body{margin:0;min-height:100vh;padding:32px 16px}.shell{max-width:860px;margin:0 auto}
+      header{display:flex;justify-content:space-between;align-items:center;margin-bottom:24px}h1{font-size:22px;margin:0 0 6px}.sub{color:#8d99aa;font-size:13px;margin:0}
+      .pill{font-size:11px;color:#55c89a;border:1px solid #1d4234;background:#12261f;border-radius:20px;padding:7px 10px}
+      .card{background:#101620;border:1px solid #202a38;border-radius:10px;padding:18px;margin-bottom:14px}
+      label{display:block;font-size:12px;font-weight:650;margin-bottom:8px}textarea{width:100%;min-height:150px;resize:vertical;border:1px solid #293547;border-radius:7px;background:#0d131c;color:#dce3ed;padding:12px;font:14px/1.6 Inter,Segoe UI,Arial,sans-serif;outline:none}
+      textarea:focus{border-color:#8b7cf6}.row{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:12px}
+      button{border:1px solid #655ba8;background:#2a2550;color:#dedaff;border-radius:7px;padding:10px 15px;font-weight:650;cursor:pointer}
+      button:disabled{opacity:.55;cursor:wait}.hint,.status{font-size:12px;color:#8d99aa}.error{color:#ef7d86}.response{white-space:pre-wrap;line-height:1.6;font-size:14px}
+      .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.stat{border:1px solid #202a38;border-radius:7px;padding:12px}.stat-label{color:#8d99aa;font-size:11px}.stat-value{margin-top:7px;font-size:18px;font-weight:700}
+      a{color:#a99efc;font-size:12px}@media(max-width:600px){.stats{grid-template-columns:repeat(2,1fr)}header{align-items:flex-start;gap:10px;flex-direction:column}}
+    </style>
+  </head>
+  <body>
+    <main class="shell">
+      <header>
+        <div><h1>Gemini test playground</h1><p class="sub">Send a prompt to Gemini and inspect the saved LLMTrace run.</p></div>
+        <span class="pill">Local testing only</span>
+      </header>
+      <form id="form" class="card">
+        <label for="prompt">Prompt</label>
+        <textarea id="prompt" maxlength="4000" required placeholder="Enter a non-sensitive test prompt..."></textarea>
+        <div class="row"><span class="hint">Up to 4,000 characters. Prompt and response text are not saved to LLMTrace.</span><button id="submit" type="submit">Send to Gemini</button></div>
+        <p id="status" class="status" aria-live="polite"></p>
+      </form>
+      <section id="result" hidden>
+        <div class="card"><h2 style="font-size:14px;margin:0 0 12px">Gemini response</h2><div id="response" class="response"></div></div>
+        <div class="card"><h2 style="font-size:14px;margin:0 0 12px">Provider usage and saved trace</h2><div id="stats" class="stats"></div><div style="margin-top:14px"><a id="trace-link" target="_blank" rel="noreferrer">Open this trace in LLMTrace dashboard</a></div></div>
+      </section>
+    </main>
+    <script>
+      const form=document.querySelector('#form'),button=document.querySelector('#submit'),status=document.querySelector('#status'),result=document.querySelector('#result')
+      form.addEventListener('submit',async event=>{
+        event.preventDefault();button.disabled=true;status.className='status';status.textContent='Calling Gemini...';result.hidden=true
+        try{
+          const response=await fetch('/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:document.querySelector('#prompt').value})})
+          const data=await response.json()
+          if(!response.ok)throw new Error(data.detail||'Request failed')
+          document.querySelector('#response').textContent=data.response
+          document.querySelector('#stats').innerHTML=''
+          ;[['Prompt tokens',data.prompt_tokens],['Response tokens',data.completion_tokens],['Total tokens',data.total_tokens],['Prompt characters',data.prompt_characters]].forEach(([label,value])=>{
+            const item=document.createElement('div');item.className='stat'
+            const title=document.createElement('div');title.className='stat-label';title.textContent=label
+            const number=document.createElement('div');number.className='stat-value';number.textContent=Number(value).toLocaleString()
+            item.append(title,number);document.querySelector('#stats').append(item)
+          })
+          document.querySelector('#trace-link').href=`http://localhost:5173/traces/${encodeURIComponent(data.trace_id)}`
+          result.hidden=false;status.textContent='Run succeeded and was recorded.'
+        }catch(error){status.className='status error';status.textContent=error instanceof Error?error.message:'Request failed'}
+        finally{button.disabled=false}
+      })
+    </script>
+  </body>
+</html>

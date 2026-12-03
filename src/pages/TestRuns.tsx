@@ -1,0 +1,18 @@
+import {useNavigate,useParams} from 'react-router-dom'
+import {useEffect,useState} from 'react'
+import {dashboardService} from '../services/dashboardService'
+import type {TestRun} from '../types'
+export function TestRunsPage(){const navigate=useNavigate();const [testRuns,setTestRuns]=useState<TestRun[]>([]);const [loading,setLoading]=useState(true);const [error,setError]=useState('');const [status,setStatus]=useState('All')
+useEffect(()=>{let active=true;dashboardService.getTestRuns({page_size:200}).then(r=>{if(active)setTestRuns(r.items)}).catch(e=>{if(active)setError(e instanceof Error?e.message:'Unable to load test runs')}).finally(()=>{if(active)setLoading(false)});return()=>{active:false}},[])
+const filtered=testRuns.filter(r=>status==='All'||r.status===status)
+if(error)return <section className="card card-body">Unable to load test runs: {error}</section>
+if(loading)return <section className="card card-body">Loading test runs...</section>
+const totalPassed=testRuns.reduce((n,r)=>n+r.passed,0);const totalFailed=testRuns.reduce((n,r)=>n+r.failed,0)
+const passPercentage=totalPassed+totalFailed?(totalPassed/(totalPassed+totalFailed)*100).toFixed(1)+'%':'0%'
+const kpis=[['Total runs',String(testRuns.length)],['Passed',String(totalPassed)],['Failed',String(totalFailed)],['Pass percentage',passPercentage],['Running',String(testRuns.filter(r=>r.status==='running').length)],['Sample runs',String(testRuns.length)]]
+return <><div className="page-title-row"><div><h2>Test Runs</h2><p>Evaluation suites and reliability checks</p></div></div><div className="kpi-grid">{kpis.map(([k,v])=><section className="card kpi" key={k}><div className="kpi-top">{k}</div><div className="kpi-value">{v}</div></section>)}</div><div className="toolbar"><label className="field"><select value={status} onChange={e=>setStatus(e.target.value)}><option>All</option><option value="passed">Passed</option><option value="failed">Failed</option><option value="running">Running</option></select></label></div><section className="card"><div className="table-wrap"><table><thead><tr><th>Test name</th><th>Application</th><th>Model</th><th>Type</th><th>Status</th><th>Duration</th><th>Timestamp</th></tr></thead><tbody>{filtered.map(r=><tr className="clickable" key={r.id} onClick={()=>navigate('/test-runs/'+r.id)}><td><strong>{r.name}</strong></td><td>{r.application}</td><td className="mono">{r.model}</td><td>{r.type}</td><td><span className={`badge ${r.status}`}><span className="status-dot"/>{r.status}</span></td><td>{(r.duration/1000).toFixed(1)} s</td><td className="muted">{r.timestamp}</td></tr>)}</tbody></table></div></section></>}
+
+export function TestDetail(){const {id}=useParams();const navigate=useNavigate();const [r,setR]=useState<TestRun>();const [loading,setLoading]=useState(true);const [error,setError]=useState('')
+useEffect(()=>{if(!id)return;let active=true;dashboardService.getTestRuns({page_size:200}).then(result=>{if(active)setR(result.items.find(x=>x.id===id))}).catch(e=>{if(active)setError(e instanceof Error?e.message:'Unable to load test run')}).finally(()=>{if(active)setLoading(false)});return()=>{active=false}},[id])
+if(error)return <section className="card card-body">{error}</section>;if(loading||!r)return <section className="card card-body">Loading test run...</section>
+return <><div className="page-title-row"><div><h2>{r.name}</h2><p>{r.application}</p></div><button className="secondary-btn" onClick={()=>navigate('/test-runs')}>Back</button></div><div className="grid-3">{[['Passed',r.passed],['Failed',r.failed],['Duration',(r.duration/1000).toFixed(1)+' s']].map(([k,v])=><section className="card kpi" key={k}><div className="kpi-top">{k}</div><div className="kpi-value">{v}</div></section>)}</div></>}

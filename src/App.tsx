@@ -1,0 +1,13 @@
+import {BrowserRouter,Routes,Route} from 'react-router-dom'
+import {AppLayout} from './components/layout/AppLayout'
+import {Overview} from './pages/Overview'
+import {ApplicationsPage,ApplicationDetail} from './pages/Applications'
+import {PipelinesPage,PipelineDetail} from './pages/Pipelines'
+import {TracesPage,TraceDetail} from './pages/Traces'
+import {LogsPage} from './pages/Logs'
+import {MetricsPage} from './pages/Metrics'
+import {TestRunsPage,TestDetail} from './pages/TestRuns'
+import {IncidentsPage,IncidentDetail} from './pages/Incidents'
+import {AIDiagnosisPage,DiagnosisDetail} from './pages/AIDiagnosis'
+import {SettingsPage} from './pages/Settings'
+export default function App(){return <BrowserRouter><AppLayout><Routes><Route path="/" element={<Overview/>}/><Route path="/applications" element={<ApplicationsPage/>}/><Route path="/applications/:id" element={<ApplicationDetail/>}/><Route path="/pipelines" element={<PipelinesPage/>}/><Route path="/pipelines/:id" element={<PipelineDetail/>}/><Route path="/traces" element={<TracesPage/>}/><Route path="/traces/:id" element={<TraceDetail/>}/><Route path="/logs" element={<LogsPage/>}/><Route path="/metrics" element={<MetricsPage/>}/><Route path="/test-runs" element={<TestRunsPage/>}/><Route path="/test-runs/:id" element={<TestDetail/>}/><Route path="/incidents" element={<IncidentsPage/>}/><Route path="/incidents/:id" element={<IncidentDetail/>}/><Route path="/diagnosis" element={<AIDiagnosisPage/>}/><Route path="/diagnosis/:id" element={<DiagnosisDetail/>}/><Route path="/settings" element={<SettingsPage/>}/></Routes></AppLayout></BrowserRouter>}
