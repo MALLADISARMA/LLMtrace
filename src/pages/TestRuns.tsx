@@ -1,18 +1,30 @@
-import {useNavigate,useParams} from 'react-router-dom'
-import {useEffect,useState} from 'react'
-import {dashboardService} from '../services/dashboardService'
-import type {TestRun} from '../types'
-export function TestRunsPage(){const navigate=useNavigate();const [testRuns,setTestRuns]=useState<TestRun[]>([]);const [loading,setLoading]=useState(true);const [error,setError]=useState('');const [status,setStatus]=useState('All')
-useEffect(()=>{let active=true;dashboardService.getTestRuns({page_size:200}).then(r=>{if(active)setTestRuns(r.items)}).catch(e=>{if(active)setError(e instanceof Error?e.message:'Unable to load test runs')}).finally(()=>{if(active)setLoading(false)});return()=>{active:false}},[])
-const filtered=testRuns.filter(r=>status==='All'||r.status===status)
-if(error)return <section className="card card-body">Unable to load test runs: {error}</section>
-if(loading)return <section className="card card-body">Loading test runs...</section>
-const totalPassed=testRuns.reduce((n,r)=>n+r.passed,0);const totalFailed=testRuns.reduce((n,r)=>n+r.failed,0)
-const passPercentage=totalPassed+totalFailed?(totalPassed/(totalPassed+totalFailed)*100).toFixed(1)+'%':'0%'
-const kpis=[['Total runs',String(testRuns.length)],['Passed',String(totalPassed)],['Failed',String(totalFailed)],['Pass percentage',passPercentage],['Running',String(testRuns.filter(r=>r.status==='running').length)],['Sample runs',String(testRuns.length)]]
-return <><div className="page-title-row"><div><h2>Test Runs</h2><p>Evaluation suites and reliability checks</p></div></div><div className="kpi-grid">{kpis.map(([k,v])=><section className="card kpi" key={k}><div className="kpi-top">{k}</div><div className="kpi-value">{v}</div></section>)}</div><div className="toolbar"><label className="field"><select value={status} onChange={e=>setStatus(e.target.value)}><option>All</option><option value="passed">Passed</option><option value="failed">Failed</option><option value="running">Running</option></select></label></div><section className="card"><div className="table-wrap"><table><thead><tr><th>Test name</th><th>Application</th><th>Model</th><th>Type</th><th>Status</th><th>Duration</th><th>Timestamp</th></tr></thead><tbody>{filtered.map(r=><tr className="clickable" key={r.id} onClick={()=>navigate('/test-runs/'+r.id)}><td><strong>{r.name}</strong></td><td>{r.application}</td><td className="mono">{r.model}</td><td>{r.type}</td><td><span className={`badge ${r.status}`}><span className="status-dot"/>{r.status}</span></td><td>{(r.duration/1000).toFixed(1)} s</td><td className="muted">{r.timestamp}</td></tr>)}</tbody></table></div></section></>}
+import { useEffect, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { dashboardService, getErrorMessage } from '../services/dashboardService'
+import type { TestRun } from '../types'
+import { Pagination } from '../components/Pagination'
 
-export function TestDetail(){const {id}=useParams();const navigate=useNavigate();const [r,setR]=useState<TestRun>();const [loading,setLoading]=useState(true);const [error,setError]=useState('')
-useEffect(()=>{if(!id)return;let active=true;dashboardService.getTestRuns({page_size:200}).then(result=>{if(active)setR(result.items.find(x=>x.id===id))}).catch(e=>{if(active)setError(e instanceof Error?e.message:'Unable to load test run')}).finally(()=>{if(active)setLoading(false)});return()=>{active=false}},[id])
-if(error)return <section className="card card-body">{error}</section>;if(loading||!r)return <section className="card card-body">Loading test run...</section>
-return <><div className="page-title-row"><div><h2>{r.name}</h2><p>{r.application}</p></div><button className="secondary-btn" onClick={()=>navigate('/test-runs')}>Back</button></div><div className="grid-3">{[['Passed',r.passed],['Failed',r.failed],['Duration',(r.duration/1000).toFixed(1)+' s']].map(([k,v])=><section className="card kpi" key={k}><div className="kpi-top">{k}</div><div className="kpi-value">{v}</div></section>)}</div></>}
+const PAGE_SIZE = 25
+export function TestRunsPage() {
+  const navigate=useNavigate()
+  const [runs,setRuns]=useState<TestRun[]>([])
+  const [status,setStatus]=useState('')
+  const [page,setPage]=useState(1)
+  const [total,setTotal]=useState(0)
+  const [loading,setLoading]=useState(true)
+  const [error,setError]=useState('')
+  useEffect(()=>{let active=true;setLoading(true);dashboardService.getTestRuns({page,page_size:PAGE_SIZE,status:status||undefined}).then(r=>{if(active){setRuns(r.items);setTotal(r.total);setError('')}}).catch(e=>{if(active)setError(getErrorMessage(e,'Unable to load test runs'))}).finally(()=>{if(active)setLoading(false)});return()=>{active=false}},[page,status])
+  return <><div className="page-title-row"><div><h2>Test Runs</h2><p>Stored test-run records; execution and evaluation are not implemented</p></div></div><div className="toolbar"><label className="field"><select value={status} onChange={e=>{setPage(1);setStatus(e.target.value)}}><option value="">All statuses</option><option value="passed">Passed</option><option value="failed">Failed</option><option value="running">Running</option></select></label></div>
+    {error?<section className="card card-body" role="alert">{error}<button className="secondary-btn" onClick={()=>window.location.reload()}>Retry</button></section>:loading?<section className="card card-body">Loading test runs…</section>:<section className="card"><div className="table-wrap"><table><thead><tr><th>Run</th><th>Application</th><th>Status</th><th>Passed</th><th>Failed</th><th>Total</th><th>Started</th></tr></thead><tbody>{runs.map(r=><tr className="clickable" key={r.id} onClick={()=>navigate('/test-runs/'+r.id)}><td>{r.name}</td><td>{r.application}</td><td>{r.status}</td><td>{r.passed}</td><td>{r.failed}</td><td>{r.total}</td><td>{new Date(r.timestamp).toLocaleString()}</td></tr>)}</tbody></table></div>{runs.length===0&&<div className="card-body muted">No test-run records yet.</div>}<Pagination page={page} pageSize={PAGE_SIZE} total={total} onChange={setPage}/></section>}
+  </>
+}
+
+export function TestDetail() {
+  const {id}=useParams();const navigate=useNavigate()
+  const [run,setRun]=useState<TestRun>();const [loading,setLoading]=useState(true);const [error,setError]=useState('')
+  useEffect(()=>{if(!id)return;let active=true;setLoading(true);dashboardService.getTestRun(id).then(r=>{if(active){setRun(r);setError('')}}).catch(e=>{if(active)setError(getErrorMessage(e,'Unable to load test run'))}).finally(()=>{if(active)setLoading(false)});return()=>{active=false}},[id])
+  if(loading)return <section className="card card-body">Loading test run…</section>
+  if(error)return <section className="card card-body" role="alert">{error}</section>
+  if(!run)return <section className="card card-body">Test run not found.</section>
+  return <><div className="page-title-row"><div><h2>{run.name}</h2><p>{run.application} · Stored record</p></div><button className="secondary-btn" onClick={()=>navigate('/test-runs')}>Back</button></div><div className="grid-3">{[['Status',run.status],['Passed',run.passed],['Failed',run.failed],['Total',run.total],['Duration',`${(run.duration/1000).toFixed(1)} s`],['Started',new Date(run.timestamp).toLocaleString()]].map(([k,v])=><section className="card kpi" key={String(k)}><div className="kpi-top">{k}</div><div className="kpi-value">{v}</div></section>)}</div><p className="muted">This record does not indicate that LLMTrace executed or evaluated a test suite.</p><section className="card"><div className="card-header"><h3>Stored summary</h3></div><div className="card-body"><pre className="code-block">{JSON.stringify(run.summary,null,2)}</pre></div></section></>
+}

@@ -1,15 +1,77 @@
-import {useEffect,useMemo,useState} from 'react'
-import {useNavigate,useParams} from 'react-router-dom'
-import {Search,ChevronDown,ArrowLeft,RotateCcw} from 'lucide-react'
-import {dashboardService} from '../services/dashboardService'
-import type {Trace,TraceSpan} from '../types'
+import { useEffect, useState } from 'react'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { ArrowLeft, Search } from 'lucide-react'
+import { dashboardService, getErrorMessage } from '../services/dashboardService'
+import type { Application, Trace, TraceSpan } from '../types'
+import { Pagination } from '../components/Pagination'
+import { TraceWaterfall } from '../components/TraceWaterfall'
 
-export function TracesPage(){const navigate=useNavigate();const [traces,setTraces]=useState<Trace[]>([]);const [loading,setLoading]=useState(true);const [error,setError]=useState('');const [search,setSearch]=useState('');const [status,setStatus]=useState('All');const [app,setApp]=useState('All');const [sort,setSort]=useState<'newest'|'latency'>('newest')
-useEffect(()=>{let active=true;dashboardService.getTraces({page_size:200}).then(r=>{if(active)setTraces(r.items)}).catch(e=>{if(active)setError(e instanceof Error?e.message:'Unable to load traces')}).finally(()=>{if(active)setLoading(false)});return()=>{active=false}},[])
-const filtered=useMemo(()=>{const r=traces.filter(t=>(status==='All'||t.status===status)&&(app==='All'||t.application===app)&&`${t.id} ${t.application} ${t.model} ${t.name||''} ${t.externalId||''}`.toLowerCase().includes(search.toLowerCase()));return r.sort((a,b)=>sort==='latency'?b.latency-a.latency:b.timestamp.localeCompare(a.timestamp))},[traces,search,status,app,sort])
-if(error)return <section className="card card-body">Unable to load traces: {error}<button className="secondary-btn" style={{marginTop:12}} onClick={()=>window.location.reload()}>Retry</button></section>
-if(loading)return <section className="card card-body">Loading traces...</section>
-return <><div className="page-title-row"><div><h2>Traces</h2><p>Explore requests across applications and models</p></div></div><div className="toolbar"><label className="field"><Search size={14}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search traces"/></label><label className="field"><select value={status} onChange={e=>setStatus(e.target.value)}><option>All</option><option value="success">Success</option><option value="error">Error</option><option value="running">Running</option></select></label><label className="field"><select value={app} onChange={e=>setApp(e.target.value)}><option>All</option>{Array.from(new Set(traces.map(t=>t.application))).map(a=><option key={a}>{a}</option>)}</select></label><button className="secondary-btn" onClick={()=>setSort(v=>v==='newest'?'latency':'newest')}>{sort==='newest'?<ChevronDown size={13}/>:<RotateCcw size={13}/>} Sort: {sort}</button></div><section className="card"><div className="table-wrap"><table><thead><tr><th>Trace</th><th>Application</th><th>Model</th><th>Status</th><th>Latency</th><th>Input</th><th>Output</th><th>Total</th><th>Timestamp</th></tr></thead><tbody>{filtered.map(t=><tr key={t.id} className="clickable" onClick={()=>navigate('/traces/'+t.id)}><td className="mono">{t.name||t.externalId||t.id}</td><td>{t.application}</td><td className="mono">{t.model}</td><td><span className={`status ${t.status}`}><span className="status-dot"/>{t.status}</span></td><td>{t.latency?t.latency+' ms':'—'}</td><td>{t.inputTokens}</td><td>{t.outputTokens}</td><td>{t.inputTokens+t.outputTokens}</td><td className="muted">{t.timestamp}</td></tr>)}</tbody></table></div><div className="pagination"><span>{filtered.length} traces</span><button className="icon-btn">‹</button><button className="icon-btn">›</button></div></section></>}
+const PAGE_SIZE = 25
+const ranges = [{ label: 'Last 24 hours', hours: 24 }, { label: 'Last 7 days', hours: 24 * 7 }, { label: 'Last 30 days', hours: 24 * 30 }, { label: 'All time', hours: 0 }]
 
-export function TraceDetail(){const {id}=useParams();const navigate=useNavigate();const [trace,setTrace]=useState<Trace>();const [spans,setSpans]=useState<TraceSpan[]>([]);const [loading,setLoading]=useState(true);const [error,setError]=useState('');useEffect(()=>{if(!id)return;let active=true;Promise.all([dashboardService.getTrace(id),dashboardService.getTraceSpans(id)]).then(([t,s])=>{if(active){setTrace(t);setSpans(s)}}).catch(e=>{if(active)setError(e instanceof Error?e.message:'Unable to load trace')}).finally(()=>{if(active)setLoading(false)});return()=>{active=false}},[id]);if(error)return <section className="card card-body">Unable to load trace: {error}<button className="secondary-btn" style={{marginTop:12}} onClick={()=>window.location.reload()}>Retry</button></section>;if(loading)return <section className="card card-body">Loading trace...</section>;if(!trace)return <section className="card card-body">Trace not found.</section>
-return <><div className="page-title-row"><div><h2>{trace.name||trace.externalId||trace.id}</h2><p>{trace.application} · {trace.timestamp}</p></div><button className="secondary-btn" onClick={()=>navigate('/traces')}><ArrowLeft size={13}/>Back to traces</button></div><div className="detail-grid"><div><section className="card"><div className="card-header"><h3>Recorded spans</h3><span className={`status ${trace.status}`}><span className="status-dot"/>{trace.status}</span></div><div className="card-body">{spans.length===0?<p className="muted">No spans were recorded for this trace.</p>:<div className="timeline">{spans.map((span,index)=><div className="timeline-item" key={span.id}><span className="timeline-dot"/><span className="muted">{span.duration} ms</span><strong style={{fontSize:12}}>{span.name}</strong><span className="muted">{span.spanType} · {span.status}{typeof span.inputData?.prompt_characters==='number'?` · Prompt: ${span.inputData.prompt_characters} chars`:''}{typeof span.outputData?.response_characters==='number'?` · Response: ${span.outputData.response_characters} chars`:''}</span>{index<spans.length-1&&<span className="timeline-line"/>}</div>)}</div>}<p className="muted" style={{fontSize:11,marginBottom:0}}>Prompt/response text is not stored. Token counts are provider-reported.</p></div></section></div><aside><section className="card"><div className="card-header"><h3>Trace summary</h3></div><div className="card-body">{[['Application',trace.application],['Model',trace.model],['Latency',trace.latency?trace.latency+' ms':'—'],['Input tokens',trace.inputTokens],['Output tokens',trace.outputTokens],['Total tokens',trace.inputTokens+trace.outputTokens]].map(([k,v])=><div className="health-row" key={k}><span className="muted" style={{fontSize:11,width:120}}>{k}</span><strong style={{fontSize:12}}>{v}</strong></div>)}</div></section></aside></div></>}
+export function TracesPage() {
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const queryParameter = searchParams.get('q') || ''
+  const [traces, setTraces] = useState<Trace[]>([])
+  const [applications, setApplications] = useState<Application[]>([])
+  const [total, setTotal] = useState(0)
+  const [page, setPage] = useState(1)
+  const [query, setQuery] = useState(queryParameter)
+  const [status, setStatus] = useState('')
+  const [applicationId, setApplicationId] = useState('')
+  const [range, setRange] = useState(24)
+  const [sort, setSort] = useState<'start_time' | 'duration'>('start_time')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  useEffect(() => { dashboardService.getApplications({ page_size: 200 }).then(r => setApplications(r.items)).catch(() => {}) }, [])
+  useEffect(() => { setQuery(queryParameter); setPage(1) }, [queryParameter])
+  useEffect(() => {
+    let active = true
+    const from = range ? new Date(Date.now() - range * 3600_000).toISOString() : undefined
+    setLoading(true)
+    dashboardService.getTraces({ page, page_size: PAGE_SIZE, q: query || undefined, status: status || undefined,
+      application_id: applicationId || undefined, from, sort, order: 'desc' })
+      .then(r => { if (active) { setTraces(r.items); setTotal(r.total); setError('') } })
+      .catch(e => { if (active) setError(getErrorMessage(e, 'Unable to load traces')) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [page, query, status, applicationId, range, sort])
+  const resetPage = (setter: (value: string) => void) => (value: string) => { setPage(1); setter(value) }
+  return <><div className="page-title-row"><div><h2>Traces</h2><p>Search and inspect persisted application requests</p></div></div>
+    <div className="toolbar"><label className="field"><Search size={14}/><input value={query} onChange={e=>resetPage(setQuery)(e.target.value)} placeholder="Search trace name or ID"/></label>
+      <label className="field"><select value={status} onChange={e=>resetPage(setStatus)(e.target.value)}><option value="">All statuses</option><option value="success">Success</option><option value="error">Error</option><option value="running">Running</option></select></label>
+      <label className="field"><select value={applicationId} onChange={e=>resetPage(setApplicationId)(e.target.value)}><option value="">All applications</option>{applications.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+      <label className="field"><select value={range} onChange={e=>{setPage(1);setRange(Number(e.target.value))}}>{ranges.map(r=><option key={r.label} value={r.hours}>{r.label}</option>)}</select></label>
+      <label className="field"><select value={sort} onChange={e=>{setPage(1);setSort(e.target.value as typeof sort)}}><option value="start_time">Newest first</option><option value="duration">Longest first</option></select></label>
+    </div>
+    {error ? <section className="card card-body" role="alert">Unable to load traces: {error}<button className="secondary-btn" onClick={()=>window.location.reload()}>Retry</button></section> : loading ? <section className="card card-body">Loading traces…</section> : <section className="card"><div className="table-wrap"><table><thead><tr><th>Trace</th><th>Application</th><th>Model</th><th>Status</th><th>Duration</th><th>Tokens</th><th>Started</th></tr></thead><tbody>{traces.map(t=><tr key={t.id} className="clickable" onClick={()=>navigate('/traces/'+t.id)}><td>{t.name}<div className="muted mono" style={{fontSize:10}}>{t.externalId}</div></td><td>{t.application}</td><td>{t.model}</td><td><span className={`status ${t.status}`}><span className="status-dot"/>{t.status}</span></td><td>{t.latency} ms</td><td>{t.inputTokens+t.outputTokens}</td><td>{new Date(t.timestamp).toLocaleString()}</td></tr>)}</tbody></table></div>{traces.length===0&&<div className="card-body muted">No traces match these filters.</div>}<Pagination page={page} pageSize={PAGE_SIZE} total={total} onChange={setPage}/></section>}
+  </>
+}
+
+export function TraceDetail() {
+  const { id } = useParams()
+  const navigate = useNavigate()
+  const [trace, setTrace] = useState<Trace>()
+  const [spans, setSpans] = useState<TraceSpan[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!id) return
+    let active = true
+    setLoading(true)
+    Promise.all([dashboardService.getTrace(id), dashboardService.getTraceSpans(id)])
+      .then(([t, s]) => { if (active) { setTrace(t); setSpans(s); setError('') } })
+      .catch(e => { if (active) setError(getErrorMessage(e, 'Unable to load trace')) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [id])
+  if (loading) return <section className="card card-body">Loading trace…</section>
+  if (error) return <section className="card card-body" role="alert">{error}</section>
+  if (!trace) return <section className="card card-body">Trace not found.</section>
+  return <><div className="page-title-row"><div><h2>{trace.name}</h2><p>{trace.application} · {trace.externalId}</p></div><button className="secondary-btn" onClick={()=>navigate('/traces')}><ArrowLeft size={13}/>Back to traces</button></div>
+    <section className="card" style={{marginBottom:12}}><div className="card-header"><h3>Trace summary</h3><span className={`status ${trace.status}`}><span className="status-dot"/>{trace.status}</span></div><div className="card-body"><div className="grid-3">{[['Started',new Date(trace.timestamp).toLocaleString()],['Duration',`${trace.latency} ms`],['Model',trace.model],['Prompt tokens',trace.inputTokens],['Completion tokens',trace.outputTokens],['Total tokens',trace.inputTokens+trace.outputTokens]].map(([k,v])=><div className="health-row" key={String(k)}><span className="muted">{k}</span><strong>{v}</strong></div>)}</div></div></section>
+    <section className="card"><div className="card-header"><h3>Span waterfall</h3><span className="muted">{spans.length} spans · relative start and duration</span></div><div className="card-body"><TraceWaterfall spans={spans}/></div></section>
+    <p className="muted" style={{fontSize:11}}>Prompt and response content is not included by the Gemini example.</p>
+  </>
+}
