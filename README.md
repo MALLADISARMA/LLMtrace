@@ -84,18 +84,19 @@ Application request statistics are computed from its traces:
 
 | Page | Status |
 |---|---|
-| Overview | Reads live summary metrics, request trends, applications, and recent traces. |
-| Applications | Lists applications with request count, average latency, and error rate; details show recent traces. |
-| Traces | Lists traces and shows trace details and spans. |
-| Logs | Reads log records from the API. |
-| Metrics | Reads metric summary and trend data from the API. |
-| Test Runs | Lists recorded test-run data. There is no evaluation or scoring engine yet. |
-| Incidents | Lists recorded incident data. |
-| Pipelines | Mock/demo UI; it is not connected to live pipeline records. |
-| AI Diagnosis | Mock/demo UI; the API can store diagnosis records but does not generate AI diagnoses. |
-| Settings | Local presentation preferences; there is no settings API. |
+| Overview | Reads trace-derived application counts, request totals, latency, errors, tokens, submitted cost estimates, and recent traces. The period selector applies to trace summaries and charts. |
+| Applications | Lists persisted applications with server-side name/environment filters and pagination. Supports registration and detail views with trace-derived statistics. |
+| Traces | Supports server-side search, application/status/time filters, sorting, pagination, and trace details. Span detail uses a relative waterfall derived from recorded spans. |
+| Logs | Reads persisted logs with server-side message, level, application, trace, and pagination filters. |
+| Events | Reads persisted events with server-side message/type, severity, application, trace, and pagination filters. Events may reference a trace. |
+| Metrics | Displays trace-derived request, latency, error, token, and submitted estimated-cost summaries filtered by application and time window. The separate `metrics` resource can store producer metrics but is not mixed into these trace aggregates. |
+| Test Runs | Lists persisted test-run records and stored counts/summary. LLMTrace does not execute test suites or evaluate responses. |
+| Incidents | Lists persisted incidents, supports creation and status resolution/reopening, and shows related application/trace fields where stored. There is no incident alerting or event history. |
+| Pipelines | Trace-derived span view. It displays only stages actually recorded as spans; it does not infer missing stages. |
+| AI Diagnosis | Lists persisted diagnosis records. Automated diagnosis generation is not implemented. |
+| Settings | Stores workspace name and compact density in browser local storage. Retention and trace-cache controls are not offered because those backend behaviors do not exist. |
 
-The included Gemini pipeline is represented by trace spans. Find its run on the **Traces** page, not the mock **Pipelines** page.
+The included Gemini pipeline is represented by trace spans. Find its run on the **Traces** page or the trace-derived **Pipelines** view.
 
 ## Repository layout
 
@@ -247,7 +248,7 @@ With the database running and migrated, seed sample records explicitly:
 .\.venv\Scripts\python.exe -m backend.seed
 ```
 
-The API does not seed data at startup. The seed command skips if sample application data is already present; seeded data is marked with `metadata.sample=true` where supported.
+The API does not seed data at startup. The seed command skips if sample application data is already present; seeded data is marked with `metadata.sample=true` where supported. Seeded database records are separate from dashboard mock fixtures; live observability pages use API data.
 
 ## API reference
 
@@ -260,13 +261,15 @@ The interactive OpenAPI page is available at `http://127.0.0.1:8000/docs` while 
 | Traces | `GET`, `POST /api/v1/traces`; `GET /api/v1/traces/{trace_id}`; `GET /api/v1/applications/{application_id}/traces` |
 | Spans | `GET`, `POST /api/v1/traces/{trace_id}/spans` |
 | Logs | `GET`, `POST /api/v1/logs` |
-| Events | `GET`, `POST /api/v1/events` |
+| Events | `GET`, `POST /api/v1/events` (optional trace association) |
 | Metrics | `GET`, `POST /api/v1/metrics`; `GET /api/v1/metrics/summary` |
 | Test runs | `GET`, `POST /api/v1/test-runs`; `GET /api/v1/test-runs/{test_run_id}` |
 | Incidents | `GET`, `POST /api/v1/incidents`; `GET`, `PATCH /api/v1/incidents/{incident_id}` |
 | Diagnoses | `GET`, `POST /api/v1/diagnoses`; `GET /api/v1/diagnoses/{diagnosis_id}`; `GET /api/v1/incidents/{incident_id}/diagnoses` |
 
-List endpoints return paginated results. Some resources support filters; the Swagger UI documents the accepted query parameters and request schemas.
+List endpoints return paginated results. Trace, log, event, test-run, and metric list endpoints use `page` and `page_size` (maximum 200). Time filters use timezone-aware ISO timestamps named `from` and `to`. Trace lists support `application_id`, `status`, `q`, `sort` (`start_time` or `duration`), and `order`. The dashboard uses server-side filtering and pagination.
+
+The metric summary is computed from trace rows. Its `estimated_cost` is the sum of estimates submitted with traces; LLMTrace does not independently calculate provider pricing. Hourly buckets are returned for windows up to three days and daily buckets for longer or unbounded windows. Event records can include `trace_id`; log, event, and incident trace associations are checked against the selected application.
 
 ## Tests and build
 
@@ -275,6 +278,8 @@ Run backend tests:
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
 ```
+
+The suite covers telemetry relationships, filtering/pagination, metrics, incident resolution, diagnosis storage, and mocked Gemini success/failure flows. Automated tests do not call the paid Gemini API.
 
 Build and type-check the frontend:
 
@@ -330,5 +335,7 @@ Stop it only if it is the old LLMTrace Uvicorn process. Then restart the API com
 - Authentication and authorization are not implemented.
 - Keep `.env` private. The Gemini key is read by the server and must never be embedded in the dashboard.
 - Prompts are sent to Google Gemini when using the playground. LLMTrace persists telemetry metadata and counts, not prompt or response text.
-- There is no automatic tracing SDK, OpenTelemetry ingestion, provider cost calculator, evaluation engine, AI diagnosis engine, or automated security analysis yet.
-- PostgreSQL is the source of truth for API-backed dashboard data; some unfinished pages still display mock data.
+- There is no general instrumentation SDK, OpenTelemetry ingestion, provider cost calculator, evaluation engine, automated diagnosis engine, or automated security analysis yet.
+- Test-run and diagnosis records are storage/display capabilities only; they do not imply tests or analyses were executed by LLMTrace.
+- Pipeline views only represent spans supplied by a producer. No stages are inferred.
+- PostgreSQL is the source of truth for API-backed dashboard data. `src/data/mock.ts` remains as unused demo fixtures and is not imported by live dashboard pages.

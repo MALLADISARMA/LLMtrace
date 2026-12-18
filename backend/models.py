@@ -70,6 +70,7 @@ class Trace(Base):
         CheckConstraint("status IN ('success','error','running')", name="ck_trace_status"),
         Index("ix_traces_application_status", "application_id", "status"),
         Index("ix_traces_start_time", "start_time"),
+        Index("ix_traces_app_start", "application_id", "start_time"),
     )
 
 
@@ -77,7 +78,7 @@ class Span(Base):
     __tablename__ = "spans"
     id: Mapped[uuid.UUID] = uuid_pk()
     trace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("traces.id", ondelete="CASCADE"), nullable=False)
-    parent_span_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("spans.id", ondelete="CASCADE"))
+    parent_span_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("spans.id", ondelete="SET NULL"))
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     span_type: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -100,16 +101,19 @@ class Event(Base):
     __tablename__ = "events"
     id: Mapped[uuid.UUID] = uuid_pk()
     application_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), nullable=False)
+    trace_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("traces.id", ondelete="SET NULL"))
     event_type: Mapped[str] = mapped_column(String(255), nullable=False)
     message: Mapped[str] = mapped_column(Text, nullable=False)
     severity: Mapped[str] = mapped_column(String(32), nullable=False)
     metadata_: Mapped[dict] = mapped_column("metadata", JSONB, nullable=False, default=dict)
     timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     application: Mapped[Application] = relationship(back_populates="events")
+    trace: Mapped[Trace | None] = relationship()
 
     __table_args__ = (
         CheckConstraint("severity IN ('debug','info','warning','error','critical')", name="ck_event_severity"),
         Index("ix_events_app_timestamp", "application_id", "timestamp"),
+        Index("ix_events_trace_id", "trace_id"),
     )
 
 
@@ -129,6 +133,7 @@ class Log(Base):
     __table_args__ = (
         CheckConstraint("log_level IN ('DEBUG','INFO','WARN','ERROR')", name="ck_log_level"),
         Index("ix_logs_app_timestamp", "application_id", "timestamp"),
+        Index("ix_logs_trace_id", "trace_id"),
     )
 
 
@@ -183,6 +188,7 @@ class Incident(Base):
         CheckConstraint("severity IN ('low','medium','high','critical')", name="ck_incident_severity"),
         CheckConstraint("status IN ('investigating','monitoring','resolved')", name="ck_incident_status"),
         Index("ix_incidents_app_status", "application_id", "status"),
+        Index("ix_incidents_trace_id", "trace_id"),
     )
 
 
